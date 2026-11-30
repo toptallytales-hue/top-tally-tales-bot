@@ -42,7 +42,7 @@ POSTED_FILE = "posted_shorts.json"
 BRAND = "TOP SPACE TALES"
 LOGO_FILE = "logo.png"   # optional: commit your logo to the repo root to use it as the watermark
 
-# Voice: ElevenLabs (dramatic) when free tier available, else edge-tts fallback.
+# Voice: ElevenLabs (dramatic) when a key is set, else a better free edge-tts voice.
 ELEVENLABS_API_KEY = os.environ.get("ELEVENLABS_API_KEY")
 ELEVENLABS_VOICE_ID = os.environ.get("ELEVENLABS_VOICE_ID", "pNInz6obpgDQGcFmaJgB")  # 'Adam' (deep)
 ELEVENLABS_MODEL = "eleven_turbo_v2"   # cheaper on the free tier
@@ -63,59 +63,61 @@ NUM_FACTS = 4
 
 # Curated, evergreen space & science subjects — no news, no real people, no
 # fabrication risk. The bot rotates through these and remembers what it posted.
+# PROVEN WINNERS — remixes of concepts that hit 680+ views on this channel.
+# These get 3x weight in the picker so they come up more often.
+WINNER_SUBJECTS = [
+    # Robots / machines doing something visual
+    ("A Robot That Can Backflip in Zero Gravity", "robot space"),
+    ("NASA's Helicopter Flying on Mars", "mars helicopter"),
+    ("The Robot Exploring the Ocean Floor of Europa", "underwater robot"),
+    ("Japan's Robot That Hops Across Asteroids", "asteroid rover"),
+    # "What if you could catch/touch/experience" — sensory
+    ("What If You Could Catch a Shooting Star", "meteor shower"),
+    ("What If You Touched the Sun's Surface", "sun surface"),
+    ("What If You Could Swim Through Saturn's Rings", "saturn rings"),
+    ("What If You Fell Into Jupiter's Storm", "jupiter storm"),
+    ("What If You Stood on the Edge of a Black Hole", "black hole"),
+    # Isolation / extreme human experience
+    ("Living 8 Months Inside a Mars Simulation", "mars habitat"),
+    ("The Astronaut Stuck in Space for a Year", "astronaut floating"),
+    ("What Happens to Your Body After 6 Months in Space", "astronaut space"),
+    # Concrete visual phenomena
+    ("A Star Exploding in Real Time", "supernova explosion"),
+    ("The Moment Two Galaxies Collide", "galaxy collision"),
+    ("Lightning Bolts on Jupiter 1000x Bigger Than Earth's", "jupiter lightning"),
+    ("A Comet Crashing Into the Sun", "comet sun"),
+]
+
 SUBJECTS = [
-    # Weird/specific/pictureable subjects — modeled on your winners.
-    # Pattern: something you can PICTURE or EXPERIENCE, not a textbook chapter title.
-    ("Breathing on Venus", "venus clouds"),
-    ("Liquid Nitrogen in Space", "liquid nitrogen"),
-    ("The Youngest Planet Ever Found", "exoplanet"),
+    # Weird/specific/pictureable subjects — something you can PICTURE happening.
     ("A Storm on Jupiter Bigger Than Earth", "jupiter storm"),
     ("Saturn's Perfect Hexagon Storm", "saturn hexagon"),
     ("Walking on Neutron Star Surface", "neutron star"),
     ("The Diamond Rain on Neptune", "neptune planet"),
-    ("A Day on Mercury (176 Earth Days)", "mercury surface"),
     ("The Sound of a Black Hole", "black hole"),
     ("Swimming in Titan's Methane Lakes", "titan moon"),
     ("Europa's Hidden Ocean Under Ice", "europa moon ice"),
-    ("The Coldest Place in the Universe", "deep space nebula"),
-    ("The Hottest Planet (Not the Closest)", "venus surface"),
-    ("What Happens Inside a Wormhole", "wormhole space"),
-    ("A Teaspoon of Neutron Star", "neutron star"),
-    ("The Star That's Bigger Than Our Solar System", "giant star"),
     ("Falling Into a Black Hole", "black hole"),
-    ("The Fastest Spinning Object in Space", "pulsar star"),
     ("Mars's Volcano 3x Taller Than Everest", "olympus mons mars"),
     ("The Planet That Rains Glass Sideways", "exoplanet"),
-    ("A Year That Lasts 8 Hours", "exoplanet orbit"),
-    ("The Moon Drifting Away from Earth", "moon earth"),
     ("The Galaxy Heading Straight for Us", "andromeda galaxy"),
-    ("Stars That Shouldn't Exist", "ancient star"),
     ("The Exploding Star Brighter Than a Galaxy", "supernova"),
-    ("Pluto's Heart-Shaped Glacier", "pluto surface"),
     ("The Lake of Lava on Jupiter's Moon", "io moon volcano"),
-    ("The Silence of Space", "astronaut space"),
-    ("What Sunlight Looks Like on Pluto", "pluto"),
     ("The Asteroid That Killed the Dinosaurs", "asteroid impact"),
     ("Water Floating in Space", "astronaut water"),
     ("A Sunset on Mars (It's Blue)", "mars sunset"),
-    ("The Rings Around a Tiny Asteroid", "chariklo asteroid"),
     ("Lightning on Other Planets", "jupiter lightning"),
-    ("The Smell of Space", "astronaut spacesuit"),
     ("A Planet Made Entirely of Diamond", "diamond planet"),
-    ("The Star Made of Crystal", "white dwarf star"),
-    ("Earth's Backup Moons", "asteroid earth orbit"),
-    ("The Deepest Hole Ever Dug (and What Was Found)", "earth deep"),
     ("The Cannibal Galaxy Eating Its Neighbors", "galaxy collision"),
-    ("A Cloud Bigger Than the Solar System", "nebula space"),
-    ("The Voyager Golden Record", "voyager spacecraft"),
     ("Astronaut Bones After a Year in Space", "astronaut floating"),
-    ("The Radio Signal That Lasted 72 Seconds", "radio telescope"),
-    ("What's at the Edge of the Observable Universe", "deep space"),
-    ("The Ocean on a Moon of Saturn", "enceladus moon"),
     ("Moonquakes (Yes, the Moon Has Earthquakes)", "moon surface"),
-    ("The Planet with Four Suns", "exoplanet star"),
     ("A Comet Bigger Than the Sun's Atmosphere", "comet space"),
-    ("The Most Distant Photo Ever Taken", "pale blue dot earth"),
+    ("The Voyager Golden Record", "voyager spacecraft"),
+    ("The Planet with Four Suns", "exoplanet star"),
+    ("A Teaspoon of Neutron Star", "neutron star"),
+    ("Pluto's Heart-Shaped Glacier", "pluto surface"),
+    ("The Smell of Space", "astronaut spacesuit"),
+    ("The Ocean on a Moon of Saturn", "enceladus moon"),
 ]
 
 W, H = 1080, 1920
@@ -360,11 +362,23 @@ def _scrim():
 
 # ---------- Pick next space subject (rotates, no repeats) ----------
 def pick_subject(posted_keys):
+    """Pick next subject — proven winners get 3x weight in the random draw."""
     import random
-    remaining = [(name, q) for (name, q) in SUBJECTS
-                 if _subject_key(name) not in posted_keys]
-    pool = remaining if remaining else SUBJECTS  # if all used, start over
-    name, base_query = random.choice(pool)
+    # Build pool: winners (weight 3) + regular (weight 1), excluding already posted
+    pool = []
+    weights = []
+    for name, q in WINNER_SUBJECTS:
+        if _subject_key(name) not in posted_keys:
+            pool.append((name, q))
+            weights.append(3)
+    for name, q in SUBJECTS:
+        if _subject_key(name) not in posted_keys:
+            pool.append((name, q))
+            weights.append(1)
+    if not pool:  # all used — reset
+        pool = [(n, q) for n, q in WINNER_SUBJECTS + SUBJECTS]
+        weights = [3] * len(WINNER_SUBJECTS) + [1] * len(SUBJECTS)
+    name, base_query = random.choices(pool, weights=weights, k=1)[0]
     print(f"🪐 Subject: {name}")
     return {"topic": name, "topic_query": base_query, "key": _subject_key(name)}
 
@@ -422,7 +436,7 @@ def load_usage():
             d = r.json()
             data = json.loads(base64.b64decode(d["content"]).decode())
             data["_sha"] = d["sha"]
-            if data.get("month") != month:
+            if data.get("month") != month:      # new month -> reset counters
                 data = {"month": month, "long": 0, "short": 0, "_sha": d["sha"]}
             data.setdefault("long", 0)
             data.setdefault("short", 0)
@@ -447,8 +461,6 @@ def save_usage(u):
         requests.put(url, headers=_gh_headers(), json=payload)
     except Exception as e:
         print(f"⚠️ usage save failed: {e}")
-
-
 # Each format: how many beats, the card style, the hook kicker/subtitle, and the
 # extra instruction that shapes the GPT script. Every format demands TRUE facts.
 FORMATS = {
@@ -460,6 +472,15 @@ FORMATS = {
                  "beats grounded ENTIRELY in real, accepted physics. Make each beat visual and "
                  "sensory — something the viewer can picture. No fabrication.",
         "outro_line": "Follow for more space what-ifs.",
+        "weight": 40,
+    },
+    "single": {
+        "beats": 3, "style": "statement", "kicker": "DID YOU KNOW?",
+        "sub": "ONE MIND-BLOWING FACT", "beat_label": "",
+        "instr": "Pick ONE genuinely astonishing true fact about the subject — something with a "
+                 "specific number or sensory detail. Explain it across 3 short escalating beats "
+                 "(the fact, why it's true, the wild implication).",
+        "outro_line": "Follow for more space facts.",
         "weight": 30,
     },
     "top5": {
@@ -469,7 +490,7 @@ FORMATS = {
                  "Each item one short punchy sentence with a specific number or comparison "
                  "that makes the viewer go 'wait, really?'. Most impressive last.",
         "outro_line": "Follow for more space countdowns.",
-        "weight": 30,
+        "weight": 15,
     },
     "facts": {
         "beats": 4, "style": "numbered", "kicker": "DID YOU KNOW?",
@@ -478,16 +499,7 @@ FORMATS = {
                  "Each one a short punchy sentence with a concrete detail (a number, a comparison, "
                  "something you can picture). Avoid vague words like 'fascinating' or 'unique'.",
         "outro_line": "Follow for more space facts every day.",
-        "weight": 20,
-    },
-    "single": {
-        "beats": 3, "style": "statement", "kicker": "DID YOU KNOW?",
-        "sub": "ONE MIND-BLOWING FACT", "beat_label": "",
-        "instr": "Pick ONE genuinely astonishing true fact about the subject — something with a "
-                 "specific number or sensory detail. Explain it across 3 short escalating beats "
-                 "(the fact, why it's true, the wild implication).",
-        "outro_line": "Follow for more space facts.",
-        "weight": 15,
+        "weight": 10,
     },
     "versus": {
         "beats": 4, "style": "statement", "kicker": "SPACE SHOWDOWN",
@@ -519,12 +531,12 @@ def generate_content(subject, fmt_name):
             return fallback
         return q
 
-    fb_beats = [{"say": f"{topic} is one of the most fascinating things in the universe.",
+    fb_beats = [{"say": f"Picture this — you're standing right next to {topic}, and what you see defies everything you know.",
                  "show": topic, "query": base_q}]
     fb = {"topic": topic, "topic_query": base_q,
-          "hook": f"Here's what makes {topic} incredible.",
+          "hook": f"Picture this — you're face to face with {topic}.",
           "beats": fb_beats,
-          "title": f"Amazing Facts About {topic} #Shorts"}
+          "title": f"What If You Could See {topic}? #Shorts"}
     if not OPENAI_API_KEY:
         return fb, fmt
     try:
@@ -535,15 +547,31 @@ def generate_content(subject, fmt_name):
                 {"role": "system", "content": (
                     "You script accurate, engaging space & science YouTube Shorts. "
                     "CRITICAL: everything must be TRUE, well-established science — never invent or exaggerate. "
-                    "\n\nRETENTION RULES (follow these exactly):\n"
-                    "- HOOK: the first spoken sentence must be CONCRETE and SENSORY — something the viewer "
-                    "can picture or feel. Good: 'Imagine standing on a neutron star — you'd weigh a billion "
-                    "tonnes.' Bad: 'Let's explore neutron stars.' NEVER start with 'Let's explore/discover/dive into'.\n"
-                    "- TITLE: must be SPECIFIC, STRANGE, and PICTUREABLE. Good: 'What Would It Be Like to "
-                    "Swim in Titan's Lakes?' or '5 Facts About Black Holes That Don't Make Sense'. "
-                    "Bad: 'Exploring Saturn's Unique Weather' or 'Understanding Neutron Stars'. "
-                    "NEVER use the words: Exploring, Understanding, Mysteries, Wonders, The Role of, Journey.\n"
-                    f"\nFORMAT: {fmt['instr']}\n"
+                    "\n\n=== HOOK (this is the #1 priority — 60% of viewers leave in the first 2 seconds) ===\n"
+                    "The hook MUST start with SOMETHING HAPPENING — an action, a scenario, a thing "
+                    "the viewer can SEE in their mind's eye in under 2 seconds.\n"
+                    "WINNING hooks (things that got 900+ views on this channel):\n"
+                    "  - 'A robot just backflipped off a wall — and it was designed for space.'\n"
+                    "  - 'Right now, 4 people are locked in a fake Mars base and can't leave for 8 months.'\n"
+                    "  - 'Picture this: you're falling into a black hole, and time stops.'\n"
+                    "LOSING hooks (things that got under 50 views):\n"
+                    "  - 'Let's explore the science behind unblockable messages.'\n"
+                    "  - 'Have you ever wondered about the mysteries of dark matter?'\n"
+                    "  - 'Today we're going to look at an interesting phenomenon.'\n"
+                    "RULES: Start with a person DOING something, a thing HAPPENING, or 'Picture this:' + "
+                    "a vivid scene. NEVER start with: 'Let's', 'Have you ever', 'Today we', 'Did you know', "
+                    "'In the vast', 'Space is full of', 'Scientists have'. "
+                    "The hook must contain a SPECIFIC number, name, or sensory detail.\n"
+                    "\n=== TITLE (what makes someone tap) ===\n"
+                    "Must be SPECIFIC + STRANGE + a thing happening. Under 60 chars. End with #Shorts.\n"
+                    "WINNING titles: 'This Robot Backflips Better Than You #Shorts', "
+                    "'What If You Fell Into Jupiter's Storm? #Shorts'\n"
+                    "LOSING titles (BANNED patterns): anything with 'Exploring', 'Understanding', "
+                    "'Mysteries', 'Wonders', 'The Role of', 'Journey', 'The Science Behind', "
+                    "'Amazing Facts About', 'The Complete Story of', 'Did You Know About'. "
+                    "If you catch yourself writing a title that sounds like a textbook chapter, rewrite it "
+                    "as a question or action.\n"
+                    f"\n=== FORMAT ===\n{fmt['instr']}\n"
                     "\nRespond ONLY with valid JSON:\n"
                     '{"topic":"...","hook":"...","title":"...","beats":[{"say":"...","show":"...","query":"..."}]}.\n'
                     "topic: the on-screen subject (keep the given subject unless the format needs a matchup).\n"
@@ -557,7 +585,7 @@ def generate_content(subject, fmt_name):
                     "BAD queries (NEVER use): 'forest', 'nature', 'water', 'mountain', 'city', 'abstract'. "
                     "If the subject is about a planet, the query must reference that planet or its features. "
                     "If about a star type, reference that star type. ALWAYS space-related.\n"
-                    "title: specific+strange+pictureable, under 90 chars, ending with #Shorts. "
+                    "title: specific+strange+action, under 60 chars, ending with #Shorts. "
                     "No emojis/hashtags inside say/show/hook, no URLs."
                 )},
                 {"role": "user", "content": f"Subject: {topic}"},
@@ -812,8 +840,8 @@ def main():
     posted, sha = load_posted()
     posted_keys = set(posted)
 
-    # ElevenLabs budget: use the dramatic voice while free tier lasts,
-    # then fall back to edge-tts.
+    # ElevenLabs budget: Shorts use the dramatic voice only until the monthly
+    # Shorts cap is reached; then they fall back to the free voice.
     global _el_run_enabled
     usage = load_usage()
     if ELEVENLABS_API_KEY and usage.get("short", 0) < SHORTS_EL_CAP:
