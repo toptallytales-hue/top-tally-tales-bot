@@ -559,9 +559,17 @@ def generate_content(subject, fmt_name):
                     "  - 'Have you ever wondered about the mysteries of dark matter?'\n"
                     "  - 'Today we're going to look at an interesting phenomenon.'\n"
                     "RULES: Start with a person DOING something, a thing HAPPENING, or 'Picture this:' + "
-                    "a vivid scene. NEVER start with: 'Let's', 'Have you ever', 'Today we', 'Did you know', "
-                    "'In the vast', 'Space is full of', 'Scientists have'. "
+                    "a vivid scene. NEVER start with: 'Imagine', 'Let's', 'Have you ever', 'Today we', "
+                    "'Did you know', 'In the vast', 'Space is full of', 'Scientists have'. "
                     "The hook must contain a SPECIFIC number, name, or sensory detail.\n"
+                    "\n=== PACING ===\n"
+                    "Total video should be 18-25 seconds. Every 3-4 seconds there must be a NEW fact, "
+                    "comparison, or visual detail — never spend more than 4 seconds on setup or explanation. "
+                    "Each 'say' line should be MAX 15 words. Keep it punchy: back-to-back concrete details "
+                    "so the viewer never has time to get bored.\n"
+                    "END on your strongest punchline — the most surprising or extreme detail goes LAST. "
+                    "Do NOT add any sign-off, call to action, or 'follow for more' line. The video should "
+                    "feel like it loops — the last sentence should connect back to the opening concept.\n"
                     "\n=== TITLE (what makes someone tap) ===\n"
                     "Must be SPECIFIC + STRANGE + a thing happening. Under 60 chars. End with #Shorts.\n"
                     "WINNING titles: 'This Robot Backflips Better Than You #Shorts', "
@@ -865,7 +873,8 @@ def main():
     hook = data["hook"]
     beats = data["beats"]
 
-    segments = [hook] + [b["say"] for b in beats] + [fmt["outro_line"]]
+    # No outro — video ends on the last beat's punchline (kills retention drop)
+    segments = [hook] + [b["say"] for b in beats]
     voice, durations = build_narration(segments)
 
     # Build clips: hook + beat cards (numbered or statement) + outro
@@ -895,14 +904,7 @@ def main():
             or pexels_clip("space", os.path.join(CLIP_DIR, f"beat_{i}.mp4"))
         clips.append(build_clip(bg, grad, ov, durations[1 + i], f"clip_{1 + i}.mp4"))
 
-    # outro
-    outro_ov = os.path.join(CARD_DIR, "outro.png")
-    make_outro_overlay(outro_ov)
-    outro_grad = os.path.join(CARD_DIR, "outro_grad.png")
-    _vgrad_rgb(*PALETTE[(total + 1) % len(PALETTE)]).save(outro_grad)
-    outro_bg = pexels_clip("galaxy stars", os.path.join(CLIP_DIR, "outro.mp4")) \
-        or pexels_clip("space", os.path.join(CLIP_DIR, "outro.mp4"))
-    clips.append(build_clip(outro_bg, outro_grad, outro_ov, durations[-1], f"clip_{len(clips)}.mp4"))
+    # No outro clip — video ends on the last beat for clean looping
 
     assemble(clips, voice, VIDEO_OUT)
 
