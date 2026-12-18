@@ -1,5 +1,5 @@
 """
-TopTallyTales — long-form (8-10 min) 16:9 SPACE deep-dive.
+TopSpaceTales — long-form (8-10 min) 16:9 SPACE deep-dive.
 
 Picks one space subject, GPT writes an accurate ~1200-1400 word narration split into
 an intro + 6 chapters + outro. Each chapter has 4-5 beats, each beat over its own
@@ -30,6 +30,8 @@ import edge_tts
 import feedparser
 from PIL import Image, ImageDraw, ImageFont, ImageFilter, ImageEnhance
 
+import yt_extras as yx
+
 # === CONFIG ===
 OPENAI_API_KEY = os.environ.get("OPENAI_API_KEY")
 PEXELS_API_KEY = os.environ.get("PEXELS_API_KEY")
@@ -41,6 +43,7 @@ GH_TOKEN = os.environ.get("GH_TOKEN") or os.environ.get("APPROVAL_TOKEN")
 GH_REPO = os.environ.get("GITHUB_REPOSITORY")
 POSTED_FILE = "posted_longform.json"
 
+BRAND = "TOP SPACE TALES"
 LOGO_FILE = "logo.png"   # optional: commit your logo to the repo root
 
 # Voice: ElevenLabs (dramatic) when free tier available, else edge-tts fallback.
@@ -112,7 +115,7 @@ SUBJECTS = [
     ("The Most Dangerous Places in the Universe", "asteroid"),
     ("Planets That Could Support Life Right Now", "exoplanet"),
     # Classic deep dives (evergreen)
-    ("The Complete Story of the James Webb Telescope", "telescope"),
+    ("What the James Webb Telescope Saw First", "James Webb telescope"),
     ("Everything Wrong With Our Understanding of Dark Matter", "galaxy"),
     ("The Voyager Probes Are Still Sending Signals", "spacecraft"),
     ("Why We May Never Leave the Solar System", "rocket launch"),
@@ -265,7 +268,7 @@ def trending_subject(posted_keys):
             if not title:
                 continue
             key = _subject_key(title)
-            if key in posted_keys:
+            if key in posted_keys or not yx.is_broad_headline(title):
                 continue
             topic, query = _subject_from_headline(title)
             if topic:
@@ -275,7 +278,8 @@ def trending_subject(posted_keys):
 
 
 def pick_topic(posted_keys):
-    return trending_subject(posted_keys) or pick_subject(posted_keys)
+    """Curated high-CTR subjects first; a broad-appeal news headline ~1 in 6 runs."""
+    return yx.choose_topic(trending_subject, pick_subject, posted_keys, news_share=0.15)
 
 
 def _wrap(draw, text, font, maxw):
@@ -383,94 +387,107 @@ def pick_subject(posted_keys):
 
 
 # ---------- GPT: deep-dive script ----------
+MIN_WORDS = 1100          # ~7.5+ minutes at a documentary pace; below this we don't publish
+BEATS_PER_CHAPTER = 6
+SCRIPT_RULES = (
+    "CRITICAL: everything must be TRUE, well-established science — never invent, exaggerate, or "
+    "state anything uncertain as fact. If unsure, use a safer well-known point. "
+    "No greetings, no 'welcome back', no emojis/hashtags/URLs in narration. "
+    "Never start a sentence with 'Imagine', 'Let's', 'Have you ever', 'In the vast'. "
+)
+
+
+def _gpt_json(system, user, attempts=3, max_tokens=3000):
+    """Call GPT in JSON mode with retries. Returns a dict or None."""
+    for i in range(attempts):
+        try:
+            r = requests.post(
+                "https://api.openai.com/v1/chat/completions",
+                headers={"Authorization": f"Bearer {OPENAI_API_KEY}", "Content-Type": "application/json"},
+                json={"model": "gpt-4o-mini", "temperature": 0.8, "max_tokens": max_tokens,
+                      "response_format": {"type": "json_object"},
+                      "messages": [{"role": "system", "content": system},
+                                   {"role": "user", "content": user}]},
+                timeout=90,
+            )
+            if r.status_code == 200:
+                return json.loads(r.json()["choices"][0]["message"]["content"])
+            print(f"   ⚠️ GPT HTTP {r.status_code} (attempt {i + 1}/{attempts})")
+        except Exception as e:
+            print(f"   ⚠️ GPT failed ({e}) (attempt {i + 1}/{attempts})")
+        time.sleep(3)
+    return None
+
+
+def _words(text):
+    return len(re.findall(r"\w+", text))
+
+
 def generate_script(subject):
-    print("🤖 Writing deep-dive script...")
-    topic, base_q = subject["topic"], subject["topic_query"]
-    fb = {
-        "title": f"The Complete Story of {topic}",
-        "intro": f"{topic} is one of the most fascinating subjects in all of space. Scientists have spent decades trying to understand it.",
-        "chapters": [
-            {"heading": "The Basics", "beats": [
-                {"say": f"Let's start with what we actually know about {topic}.", "query": base_q},
-                {"say": f"The first observations of {topic} changed everything we thought we knew.", "query": base_q},
-                {"say": "Scientists were stunned by what they found.", "query": "telescope"},
-                {"say": "This discovery opened up entirely new fields of research.", "query": "space research"},
-            ]},
-            {"heading": "The Science", "beats": [
-                {"say": f"The physics behind {topic} are mind-bending.", "query": base_q},
-                {"say": "The forces involved are almost impossible to comprehend.", "query": "universe"},
-                {"say": "Even our most powerful computers struggle to simulate what happens.", "query": "space technology"},
-                {"say": "But recent breakthroughs have given us new answers.", "query": "telescope"},
-            ]},
-            {"heading": "Key Discoveries", "beats": [
-                {"say": f"In the last decade, our understanding of {topic} has been transformed.", "query": base_q},
-                {"say": "New telescopes and space missions revealed secrets hidden for billions of years.", "query": "spacecraft"},
-                {"say": "Each discovery raised even more questions.", "query": "galaxy"},
-                {"say": "The answers are rewriting textbooks around the world.", "query": "space research"},
-            ]},
-            {"heading": "The Mystery", "beats": [
-                {"say": f"But there is still so much about {topic} we do not understand.", "query": base_q},
-                {"say": "Some of the biggest mysteries in science remain unsolved.", "query": "deep space"},
-                {"say": "Theories that seemed certain are now being questioned.", "query": "universe"},
-                {"say": "What we discover next could change everything.", "query": "telescope"},
-            ]},
-            {"heading": "The Future", "beats": [
-                {"say": f"Upcoming missions will finally answer our biggest questions about {topic}.", "query": "rocket launch"},
-                {"say": "New technology is making the impossible possible.", "query": "space station"},
-                {"say": "The next generation of scientists will take us even further.", "query": "spacecraft"},
-                {"say": "What they find might be the most important discovery in human history.", "query": "universe"},
-            ]},
-        ],
-        "outro": "If you found this fascinating, subscribe — the next deep dive will blow your mind.",
-    }
+    """Outline first, then each chapter on its own, so the video really runs 8-10 minutes.
+    Returns None if a full, accurate script could not be written — the caller must then
+    NOT upload (no generic filler videos, ever)."""
     if not OPENAI_API_KEY:
-        return fb
-    try:
-        r = requests.post(
-            "https://api.openai.com/v1/chat/completions",
-            headers={"Authorization": f"Bearer {OPENAI_API_KEY}", "Content-Type": "application/json"},
-            json={"model": "gpt-4o-mini", "messages": [
-                {"role": "system", "content": (
-                    "You write accurate, engaging long-form YouTube narration about space & science. "
-                    "CRITICAL: everything must be TRUE, well-established science — never invent, exaggerate, or "
-                    "state anything uncertain as fact. If unsure, use a safer well-known point. "
-                    "Write an 8-10 minute deep-dive (about 1200-1500 words total of spoken narration). "
-                    "Open with a POWERFUL hook that makes people stay — a shocking fact, a scary scenario, "
-                    "or a question that demands an answer. NO greetings, NO 'welcome back'. "
-                    "Respond ONLY with valid JSON: "
-                    '{"title":"...","intro":"...","chapters":[{"heading":"...","beats":[{"say":"...","query":"..."}]}],"outro":"..."}. '
-                    f"chapters: EXACTLY {NUM_CHAPTERS}, each with a short heading (2-4 words) and 4-5 beats. "
-                    "Each beat: say = one spoken sentence (15-25 words, vivid and dramatic); "
-                    "query = 1-2 word concrete space stock-video term (e.g. 'galaxy','black hole','rocket','nebula'). "
-                    "intro is 2-3 punchy sentences. outro is a single sentence teasing the next topic. "
-                    "title: clickable, curiosity-driven, under 60 chars — use 'What If', numbers, or mystery. "
-                    "No emojis/hashtags in narration, no URLs. Make people NEED to watch till the end."
-                )},
-                {"role": "user", "content": f"Subject: {topic}"},
-            ]},
-            timeout=60,
-        )
-        if r.status_code == 200:
-            raw = r.json()["choices"][0]["message"]["content"].strip()
-            raw = re.sub(r"^```(json)?|```$", "", raw, flags=re.MULTILINE).strip()
-            d = json.loads(raw)
-            chapters = []
-            for c in d.get("chapters", []):
-                beats = []
-                for b in c.get("beats", []):
-                    say = str(b.get("say", "")).strip()
-                    if say:
-                        beats.append({"say": say, "query": str(b.get("query", base_q)).strip() or base_q})
-                if beats and c.get("heading"):
-                    chapters.append({"heading": str(c["heading"]).strip(), "beats": beats})
-            if d.get("title") and d.get("intro") and len(chapters) >= 5 and d.get("outro"):
-                print(f"✅ Script ready — {len(chapters)} chapters.")
-                return {"title": d["title"].strip(), "intro": d["intro"].strip(),
-                        "chapters": chapters[:NUM_CHAPTERS], "outro": d["outro"].strip()}
-        print(f"⚠️ Script JSON off ({r.status_code}); fallback.")
-    except Exception as e:
-        print(f"⚠️ Script failed ({e}); fallback.")
-    return fb
+        print("❌ No OPENAI_API_KEY — refusing to publish a script-less video.")
+        return None
+    topic, base_q = subject["topic"], subject["topic_query"]
+    print("🤖 Writing outline...")
+    outline = _gpt_json(
+        "You plan gripping 8-10 minute YouTube space documentaries. " + SCRIPT_RULES +
+        'Respond as JSON: {"title":"...","thumb_text":"...","intro":"...","chapters":'
+        '[{"heading":"...","covers":"..."}],"outro":"..."}. '
+        f"chapters: EXACTLY {NUM_CHAPTERS}, each a 2-4 word heading plus one sentence on what it covers; "
+        "they must escalate, each ending on a question the next chapter answers. "
+        "title: under 60 chars, curiosity-driven: a 'What If', a number, or a mystery. "
+        "Never use 'The Complete Story of', 'Exploring', 'Understanding', 'Journey', 'Wonders'. "
+        "thumb_text: 2-4 punchy words for the thumbnail that ADD to the title, not repeat it "
+        "(e.g. 'EARTH IS DOOMED?', '-270°C', 'NO WAY BACK'). "
+        "intro: 3-4 sentences opening with a shocking concrete fact or scenario. "
+        "outro: 2 sentences: a final wow fact, then invite the viewer to subscribe for the next deep dive.",
+        f"Subject: {topic}", max_tokens=1200)
+    if not outline:
+        return None
+    heads = [c for c in outline.get("chapters", []) if c.get("heading")]
+    if not (outline.get("title") and outline.get("intro") and outline.get("outro") and len(heads) >= 5):
+        print("❌ Outline incomplete.")
+        return None
+
+    chapters, written = [], []
+    for ci, ch in enumerate(heads[:NUM_CHAPTERS]):
+        print(f"   ✍️ Chapter {ci + 1}: {ch['heading']}")
+        d = _gpt_json(
+            "You write narration for one chapter of a space documentary. " + SCRIPT_RULES +
+            'Respond as JSON: {"beats":[{"say":"...","query":"..."}]}. '
+            f"beats: {BEATS_PER_CHAPTER}-{BEATS_PER_CHAPTER + 1} items. say = 25-40 spoken words, vivid, concrete, "
+            "with numbers, comparisons and things the viewer can picture; flow naturally from the "
+            "previous beat; the last beat should hook into the next chapter. "
+            "query = 1-3 word search term for a REAL space image of exactly what is being said "
+            "(e.g. 'Jupiter Great Red Spot', 'Olympus Mons', 'Crab Nebula', 'astronaut spacewalk'). "
+            "Never generic terms like 'nature', 'people', 'city', 'abstract'.",
+            f"Documentary: {outline['title']} (subject: {topic}).\n"
+            f"Chapter {ci + 1} of {len(heads[:NUM_CHAPTERS])}: {ch['heading']} — {ch.get('covers', '')}\n"
+            f"Chapters already written: {', '.join(written) or 'none'}. Don't repeat their facts.",
+            max_tokens=1600)
+        beats = []
+        for b in (d or {}).get("beats", []):
+            say = str(b.get("say", "")).strip()
+            if say:
+                beats.append({"say": say, "query": yx.safe_query(str(b.get("query", "")), base_q)})
+        if len(beats) < 4:
+            print(f"❌ Chapter {ci + 1} failed.")
+            return None
+        chapters.append({"heading": str(ch["heading"]).strip(), "beats": beats})
+        written.append(ch["heading"])
+
+    script = {"title": outline["title"].strip(), "thumb_text": str(outline.get("thumb_text", "")).strip(),
+              "intro": outline["intro"].strip(), "chapters": chapters, "outro": outline["outro"].strip()}
+    total = _words(script["intro"] + " " + script["outro"] + " " +
+                   " ".join(b["say"] for c in chapters for b in c["beats"]))
+    print(f"✅ Script ready — {len(chapters)} chapters, {total} words (~{total / 150:.1f} min).")
+    if total < MIN_WORDS:
+        print(f"❌ Script too short ({total} < {MIN_WORDS} words) — not publishing.")
+        return None
+    return script
 
 
 # ---------- Pexels (landscape) ----------
@@ -520,16 +537,20 @@ def _vgrad_rgb(top, bottom):
     return g.resize((W, H))
 
 
-def make_intro_overlay(topic, path):
+def make_intro_overlay(title, path):
     ov = _scrim()
     draw = ImageDraw.Draw(ov)
-    kf = _font(60)
-    tf = _font(150)
-    lines = _wrap(draw, topic.upper(), tf, W - 300)
+    kf = _font(56)
+    tf = _font(130)
+    lines = _wrap(draw, title.upper(), tf, W - 300)
+    while len(lines) > 3 and tf.size > 70:
+        tf = _font(tf.size - 10)
+        lines = _wrap(draw, title.upper(), tf, W - 300)
     block = kf.size + 40 + (tf.size + 12) * len(lines)
     y = (H - block) // 2
-    kw = draw.textlength("THE COMPLETE STORY OF", font=kf)
-    _shadow(draw, ((W - kw) / 2, y), "THE COMPLETE STORY OF", kf, YELLOW)
+    kicker = "TOP SPACE TALES"
+    kw = draw.textlength(kicker, font=kf)
+    _shadow(draw, ((W - kw) / 2, y), kicker, kf, YELLOW)
     y += kf.size + 40
     for ln in lines:
         lw = draw.textlength(ln, font=tf)
@@ -644,8 +665,10 @@ def build_narration(segment_texts):
 
 
 # ---------- Clip building ----------
-def build_clip(bg_video, gradient_png, overlay_png, duration, out_path):
-    if bg_video and os.path.exists(bg_video):
+def build_clip(bg_video, gradient_png, overlay_png, duration, out_path, zoom_in=True):
+    if bg_video and os.path.exists(bg_video) and bg_video.lower().endswith((".jpg", ".jpeg", ".png")):
+        cmd = yx.ken_burns_cmd(bg_video, overlay_png, duration, out_path, W, H, FPS, zoom_in)
+    elif bg_video and os.path.exists(bg_video):
         vf = ("[0:v]scale=1920:1080:force_original_aspect_ratio=increase,"
               "crop=1920:1080,setsar=1,eq=brightness=-0.05[bg];"
               "[bg][1:v]overlay=0:0,format=yuv420p[v]")
@@ -675,11 +698,12 @@ def assemble(clips, audio, out):
 
 
 # ---------- YouTube ----------
-def upload_to_youtube(video_path, title, description):
+def upload_to_youtube(video_path, title, description, topic, thumb_path=None):
+    """Upload the deep-dive. Returns the video id, or None on failure."""
     print("📤 Uploading to YouTube...")
     if not YOUTUBE_REFRESH_TOKEN or not YOUTUBE_CLIENT_ID:
         print("❌ YouTube credentials not configured!")
-        return False
+        return None
     try:
         from google.oauth2.credentials import Credentials
         from googleapiclient.discovery import build
@@ -693,21 +717,25 @@ def upload_to_youtube(video_path, title, description):
             part="snippet,status",
             body={"snippet": {"title": title[:100], "description": description[:4900],
                               "categoryId": "27",  # Education
-                              "tags": ["space", "astronomy", "science", "space documentary",
-                                       "universe", "TopTallyTales"]},
+                              "tags": yx.build_tags(topic, [title])},
                   "status": {"privacyStatus": "public", "selfDeclaredMadeForKids": False}},
             media_body=media)
         resp = req.execute()
-        print(f"✅ Uploaded: https://youtu.be/{resp['id']}")
-        return True
+        vid = resp["id"]
+        print(f"✅ Uploaded: https://youtu.be/{vid}")
+        if thumb_path and os.path.exists(thumb_path):
+            yx.set_thumbnail(yt, vid, thumb_path)
+        yx.add_to_playlist(yt, vid, yx.playlist_for(f"{topic} {title}",
+                                                    what_if=title.lower().startswith("what if")))
+        return vid
     except Exception as e:
         print(f"❌ Upload failed: {e}")
-        return False
+        return None
 
 
 # ---------- Main ----------
 def main():
-    print("🚀 TopTallyTales — Long-form Space Deep-Dive")
+    print("🚀 TopSpaceTales — Long-form Space Deep-Dive")
     print(f"⏰ {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
     os.makedirs(CARD_DIR, exist_ok=True)
     os.makedirs(CLIP_DIR, exist_ok=True)
@@ -728,6 +756,9 @@ def main():
 
     subject = pick_topic(set(posted))
     script = generate_script(subject)
+    if not script:
+        # Never upload generic filler: fail the run so it shows red in Actions.
+        raise SystemExit("❌ No complete script — nothing uploaded.")
     topic = subject["topic"]
 
     # Build the ordered segment list (text) and a parallel plan for cards/footage.
@@ -745,28 +776,54 @@ def main():
     voice, durations = build_narration(segments)
 
     clips = []
+    used_nasa = set()
+    hero_img = None
     for idx, (kind, dat, query) in enumerate(plan):
         ov = os.path.join(CARD_DIR, f"c{idx}.png")
         grad = os.path.join(CARD_DIR, f"c{idx}_grad.png")
         _vgrad_rgb(*PALETTE[idx % len(PALETTE)]).save(grad)
         if kind == "intro":
-            make_intro_overlay(topic, ov)
+            make_intro_overlay(script["title"], ov)
         elif kind == "chapter":
             make_chapter_overlay(dat[0], dat[1], ov)
         elif kind == "outro":
             make_outro_overlay(ov)
         else:
             make_beat_overlay(dat, ov)
-        bg = pexels_clip(query, os.path.join(CLIP_DIR, f"c{idx}.mp4")) \
-            or pexels_clip("space", os.path.join(CLIP_DIR, f"c{idx}.mp4"))
-        clips.append(build_clip(bg, grad, ov, durations[idx], f"clip_{idx}.mp4"))
+        # Real NASA imagery first (always on-topic), then Pexels footage as backup.
+        bg = yx.nasa_image(query, os.path.join(CLIP_DIR, f"c{idx}.jpg"), used_nasa) \
+            or pexels_clip(query, os.path.join(CLIP_DIR, f"c{idx}.mp4")) \
+            or yx.nasa_image(subject["topic_query"], os.path.join(CLIP_DIR, f"c{idx}.jpg"), used_nasa) \
+            or pexels_clip("galaxy", os.path.join(CLIP_DIR, f"c{idx}.mp4"))
+        if hero_img is None and bg and bg.endswith(".jpg"):
+            hero_img = bg
+        clips.append(build_clip(bg, grad, ov, durations[idx], f"clip_{idx}.mp4", zoom_in=(idx % 2 == 0)))
 
     assemble(clips, voice, VIDEO_OUT)
 
+    # YouTube chapters from the real segment timings (0:00 first, each >= 10s).
+    stamps, t = [], 0.0
+    for (kind, dat, _q), dur in zip(plan, durations):
+        if kind == "intro":
+            stamps.append((0.0, "Intro"))
+        elif kind == "chapter":
+            stamps.append((t, dat[1]))
+        t += dur
+    fmt_t = lambda x: f"{int(x // 60)}:{int(x % 60):02d}"
+    chapter_lines = "\n".join(f"{fmt_t(a)} {h}" for a, h in stamps)
+
+    thumb_path = "thumb.jpg"
+    hero = hero_img or yx.nasa_image(subject["topic_query"], os.path.join(CLIP_DIR, "hero.jpg"), set())
+    yx.make_thumbnail(script.get("thumb_text") or topic, thumb_path, hero)
+
     topic_tag = "#" + re.sub(r"[^A-Za-z0-9]", "", topic)
-    description = (f"{script['intro']}\n\nA deep dive into {topic}.\n\n"
-                   f"{topic_tag} #space #astronomy #science #universe #documentary")
-    ok = upload_to_youtube(VIDEO_OUT, script["title"], description)
+    description = (f"{script['intro']}\n\n"
+                   f"In this deep dive: {', '.join(c['heading'] for c in script['chapters'])}.\n\n"
+                   f"⏱️ Chapters\n{chapter_lines}\n\n"
+                   f"🔔 Subscribe to @{yx.CHANNEL_NAME} for a new space deep dive every week.\n"
+                   f"Images: NASA (public domain) / Pexels. Narration is AI-assisted.\n\n"
+                   f"{topic_tag} #space #astronomy #universe #spacedocumentary")
+    ok = upload_to_youtube(VIDEO_OUT, script["title"], description, topic, thumb_path)
 
     if ok:
         posted.append(subject["key"])
