@@ -1,5 +1,5 @@
 """
-TopTallyTales — evergreen "Did you know?" SPACE & SCIENCE fact Shorts.
+TopSpaceTales — evergreen "Did you know?" SPACE & SCIENCE fact Shorts.
 
 Rotates through a curated pool of real, stable subjects (planets, stars,
 phenomena, missions) — NO news, NO real people, NO fabrication risk. GPT writes
@@ -27,6 +27,8 @@ import requests
 import edge_tts
 import feedparser
 from PIL import Image, ImageDraw, ImageFont
+
+import yt_extras as yx
 
 # === CONFIG ===
 OPENAI_API_KEY = os.environ.get("OPENAI_API_KEY")
@@ -118,6 +120,24 @@ SUBJECTS = [
     ("Pluto's Heart-Shaped Glacier", "pluto surface"),
     ("The Smell of Space", "astronaut spacesuit"),
     ("The Ocean on a Moon of Saturn", "enceladus moon"),
+    ("What If the Moon Crashed Into Earth", "moon earth"),
+    ("A Day on Venus Is Longer Than Its Year", "venus planet"),
+    ("The Hottest Planet Isn't the Closest One", "venus surface"),
+    ("What Happens If You Sneeze in a Spacesuit", "astronaut spacesuit"),
+    ("Why Astronauts Grow Taller in Space", "astronaut space"),
+    ("The Star So Big It Would Swallow Jupiter's Orbit", "red supergiant"),
+    ("What If You Fell Into the Sun", "sun surface"),
+    ("The Footprints on the Moon Will Last Millions of Years", "moon footprint"),
+    ("Uranus Spins on Its Side", "uranus planet"),
+    ("The Biggest Volcano in the Solar System", "olympus mons"),
+    ("What If Earth Had Two Moons", "moon earth"),
+    ("The Coldest Place in the Universe", "boomerang nebula"),
+    ("A Black Hole 40 Billion Times the Sun", "black hole"),
+    ("The Time Astronauts Heard Music Behind the Moon", "apollo moon"),
+    ("What a Total Solar Eclipse Looks Like From Space", "solar eclipse"),
+    ("Why Mars Is Red", "mars surface"),
+    ("The Rogue Planets Drifting Without a Sun", "rogue planet"),
+    ("How Fast Earth Is Really Moving", "earth orbit"),
 ]
 
 W, H = 1080, 1920
@@ -285,7 +305,7 @@ def trending_subject(posted_keys):
             if not title:
                 continue
             key = _subject_key(title)
-            if key in posted_keys:
+            if key in posted_keys or not yx.is_broad_headline(title):
                 continue
             topic, query = _subject_from_headline(title)
             if topic:
@@ -295,8 +315,8 @@ def trending_subject(posted_keys):
 
 
 def pick_topic(posted_keys):
-    """Prefer a timely space/science trending subject; fall back to the curated pool."""
-    return trending_subject(posted_keys) or pick_subject(posted_keys)
+    """Curated/proven subjects first; a broad-appeal news headline ~25% of the time."""
+    return yx.choose_topic(trending_subject, pick_subject, posted_keys)
 
 
 def _shadow_text(draw, xy, text, font, fill):
@@ -775,8 +795,10 @@ def build_narration(segment_texts):
 
 
 # ---------- Build one clip: footage (or gradient) + text overlay ----------
-def build_clip(bg_video, gradient_png, overlay_png, duration, out_path):
-    if bg_video and os.path.exists(bg_video):
+def build_clip(bg_video, gradient_png, overlay_png, duration, out_path, zoom_in=True):
+    if bg_video and os.path.exists(bg_video) and bg_video.lower().endswith((".jpg", ".jpeg", ".png")):
+        cmd = yx.ken_burns_cmd(bg_video, overlay_png, duration, out_path, W, H, FPS, zoom_in)
+    elif bg_video and os.path.exists(bg_video):
         vf = ("[0:v]scale=1080:1920:force_original_aspect_ratio=increase,"
               "crop=1080:1920,setsar=1,eq=brightness=-0.06[bg];"
               "[bg][1:v]overlay=0:0,format=yuv420p[v]")
@@ -806,11 +828,12 @@ def assemble(clips, audio, out):
 
 
 # ---------- YouTube ----------
-def upload_to_youtube(video_path, title, description, topic="Space"):
+def upload_to_youtube(video_path, title, description, topic="Space", fmt_name=""):
+    """Upload the Short. Returns the video id, or None on failure."""
     print("📤 Uploading to YouTube...")
     if not YOUTUBE_REFRESH_TOKEN or not YOUTUBE_CLIENT_ID:
         print("❌ YouTube credentials not configured!")
-        return False
+        return None
     try:
         from google.oauth2.credentials import Credentials
         from googleapiclient.discovery import build
@@ -820,8 +843,7 @@ def upload_to_youtube(video_path, title, description, topic="Space"):
                             client_id=YOUTUBE_CLIENT_ID, client_secret=YOUTUBE_CLIENT_SECRET)
         yt = build("youtube", "v3", credentials=creds)
         media = MediaFileUpload(video_path, chunksize=-1, resumable=True)
-        tags = [topic, "space", "astronomy", "science", "space facts",
-                "universe", "did you know", "shorts"]
+        tags = yx.build_tags(topic, ["shorts", "space shorts", "did you know"])
         req = yt.videos().insert(
             part="snippet,status",
             body={"snippet": {"title": title[:100], "description": description[:4900],
@@ -830,17 +852,19 @@ def upload_to_youtube(video_path, title, description, topic="Space"):
                   "status": {"privacyStatus": "public", "selfDeclaredMadeForKids": False}},
             media_body=media)
         resp = req.execute()
-        print(f"✅ Uploaded: https://youtu.be/{resp['id']}")
-        return True
+        vid = resp["id"]
+        print(f"✅ Uploaded: https://youtu.be/{vid}")
+        yx.add_to_playlist(yt, vid, yx.playlist_for(f"{topic} {title}", what_if=(fmt_name == "whatif")))
+        return vid
     except Exception as e:
         print(f"❌ Upload failed: {e}")
-        return False
+        return None
 
 
 # ---------- Main ----------
 def main():
     import random
-    print("🚀 TopTallyTales — Space & Science Shorts")
+    print("🚀 TopSpaceTales — Space & Science Shorts")
     print(f"⏰ {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
     os.makedirs(CARD_DIR, exist_ok=True)
     os.makedirs(CLIP_DIR, exist_ok=True)
@@ -880,13 +904,16 @@ def main():
     # Build clips: hook + beat cards (numbered or statement) + outro
     clips = []
     total = len(beats)
+    used_nasa = set()
 
     # hook
     hook_ov = os.path.join(CARD_DIR, "hook.png")
     make_hook_overlay(topic, hook_ov, kicker=fmt["kicker"], subtitle=fmt["sub"])
     hook_grad = os.path.join(CARD_DIR, "hook_grad.png")
     _vgrad_rgb(*PALETTE[0]).save(hook_grad)
-    hook_bg = pexels_clip(data.get("topic_query", "space"), os.path.join(CLIP_DIR, "hook.mp4")) \
+    # Hook keeps motion footage (first frame must move), real NASA still as backup.
+    hook_bg = pexels_clip(yx.safe_query(data.get("topic_query"), "galaxy"), os.path.join(CLIP_DIR, "hook.mp4")) \
+        or yx.nasa_image(data.get("topic_query", "space"), os.path.join(CLIP_DIR, "hook.jpg"), used_nasa) \
         or pexels_clip("space", os.path.join(CLIP_DIR, "hook.mp4"))
     clips.append(build_clip(hook_bg, hook_grad, hook_ov, durations[0], "clip_0.mp4"))
 
@@ -900,18 +927,24 @@ def main():
             make_statement_overlay(fmt["beat_label"], b["show"], ov, n=i + 1, total=total)
         grad = os.path.join(CARD_DIR, f"beat_{i}_grad.png")
         _vgrad_rgb(color[0], color[1]).save(grad)
-        bg = pexels_clip(b["query"], os.path.join(CLIP_DIR, f"beat_{i}.mp4")) \
+        # Real NASA imagery first (always on-topic), then Pexels motion footage.
+        bg = yx.nasa_image(b["query"], os.path.join(CLIP_DIR, f"beat_{i}.jpg"), used_nasa) \
+            or pexels_clip(b["query"], os.path.join(CLIP_DIR, f"beat_{i}.mp4")) \
+            or yx.nasa_image(data.get("topic_query", "space"), os.path.join(CLIP_DIR, f"beat_{i}.jpg"), used_nasa) \
             or pexels_clip("space", os.path.join(CLIP_DIR, f"beat_{i}.mp4"))
-        clips.append(build_clip(bg, grad, ov, durations[1 + i], f"clip_{1 + i}.mp4"))
+        clips.append(build_clip(bg, grad, ov, durations[1 + i], f"clip_{1 + i}.mp4", zoom_in=(i % 2 == 0)))
 
     # No outro clip — video ends on the last beat for clean looping
 
     assemble(clips, voice, VIDEO_OUT)
 
     topic_tag = "#" + re.sub(r"[^A-Za-z0-9]", "", topic)
-    description = (f"{hook}\n\n"
-                   f"{topic_tag} #space #astronomy #science #spacefacts #universe #Shorts")
-    ok = upload_to_youtube(VIDEO_OUT, data["title"], description, topic)
+    facts = "\n".join(f"• {b['say']}" for b in beats)
+    description = (f"{hook}\n\n{facts}\n\n"
+                   f"Subscribe to @{yx.CHANNEL_NAME} for a new space story every day.\n"
+                   f"Images: NASA (public domain) / Pexels.\n\n"
+                   f"#Shorts {topic_tag} #space #astronomy #spacefacts")
+    ok = upload_to_youtube(VIDEO_OUT, data["title"], description, topic, fmt_name)
 
     if ok:
         posted.append(subject["key"])
