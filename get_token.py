@@ -3,7 +3,9 @@ import pickle
 import google.auth.transport.requests
 from google_auth_oauthlib.flow import InstalledAppFlow
 
-SCOPES = ["https://www.googleapis.com/auth/youtube.upload"]
+# youtube.upload = uploads + thumbnails; youtube = manage playlists (auto-add videos).
+SCOPES = ["https://www.googleapis.com/auth/youtube.upload",
+          "https://www.googleapis.com/auth/youtube"]
 
 def get_credentials():
     flow = InstalledAppFlow.from_client_secrets_file("client_secret.json", SCOPES)
